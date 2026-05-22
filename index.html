@@ -640,6 +640,8 @@ let showHints = JSON.parse(localStorage.getItem('show_hints_u1') ?? 'false');
 let timerInterval = null, timeRemaining = 120, isGameActive = false;
 let totalWords = 0, blocTotal = 0;
 let errorWords = [], isRetryMode = false;
+let resumeShuffledWords = null;
+let resumeWordIndex = 0;
 let roundCompleted = false;
 let wordsSinceLastTip = 0;
 let currentTipIndex = 0;
@@ -762,11 +764,24 @@ function showBlocButtons(){
 function startTimer(){ updateTimerDisplay(); timerInterval=setInterval(()=>{ if(!isGameActive){clearInterval(timerInterval);return;} timeRemaining--; updateTimerDisplay(); if(timeRemaining<=0){ endCompetition(); } },1000); }
 function updateTimerDisplay(){ const m=Math.floor(timeRemaining/60), s=timeRemaining%60; document.getElementById('timer').textContent=`${m}:${s.toString().padStart(2,'0')}`; }
 function endCompetition(){ isGameActive=false; clearInterval(timerInterval); const total=correctCount+errorCount, acc=total>0?Math.round((correctCount/total)*100):0; document.getElementById('comp-points').textContent=points; document.getElementById('comp-correct').textContent=correctCount; document.getElementById('comp-streak').textContent=bestStreak; document.getElementById('comp-accuracy').textContent=acc; document.getElementById('competition-end').classList.remove('hidden'); }
-function resetGameState(){ points=0; correctCount=0; errorCount=0; streak=0; bestStreak=0; currentWordIndex=0; currentSeriesWords=0; errorWords=[]; isRetryMode=false; totalWords=0; roundCompleted=false; wordsSinceLastTip=0; currentTipIndex=0; nextTipThreshold=Math.floor(Math.random()*4)+13; tipPopupOpen=false; advanceAfterTip=false; if(nextWordTimer){clearTimeout(nextWordTimer); nextWordTimer=null;} document.getElementById('points').textContent='0'; document.getElementById('correct-count').textContent='0'; document.getElementById('streak').textContent='0'; document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent='0'; document.getElementById('bloc-total').textContent=blocTotal; document.getElementById('progress-bar').style.width='0%'; }
+function resetGameState(){
+  resumeShuffledWords = null;
+  resumeWordIndex = 0; points=0; correctCount=0; errorCount=0; streak=0; bestStreak=0; currentWordIndex=0; currentSeriesWords=0; errorWords=[]; isRetryMode=false; totalWords=0; roundCompleted=false; wordsSinceLastTip=0; currentTipIndex=0; nextTipThreshold=Math.floor(Math.random()*4)+13; tipPopupOpen=false; advanceAfterTip=false; if(nextWordTimer){clearTimeout(nextWordTimer); nextWordTimer=null;} document.getElementById('points').textContent='0'; document.getElementById('correct-count').textContent='0'; document.getElementById('streak').textContent='0'; document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent='0'; document.getElementById('bloc-total').textContent=blocTotal; document.getElementById('progress-bar').style.width='0%'; }
 
 function showNextWord(){
   if (currentMode==='practice' && currentSeriesWords>=wordsPerSeries){ showSeriesCompletion(); return; }
   if (currentWordIndex >= shuffledWords.length){
+    // Si estam repassant errades, NO és el final del bloc: tornam a la ronda normal
+    if (isRetryMode){
+      isRetryMode = false;
+      if (resumeShuffledWords) shuffledWords = resumeShuffledWords;
+      if (typeof resumeWordIndex === 'number') currentWordIndex = resumeWordIndex;
+      resumeShuffledWords = null;
+      resumeWordIndex = 0;
+      document.getElementById('mode-indicator').textContent='📚 Mode Pràctica';
+      showSeriesCompletion();
+      return;
+    }
     if (roundCompleted) return;
     roundCompleted = true;
     showRoundCompletionPopup();
@@ -828,7 +843,9 @@ function showSeriesCompletion(){
   document.getElementById('series-completion').classList.remove('hidden');
 }
 
-function continueNextSeries(){ currentSeriesWords=0; isGameActive=true; isRetryMode=false; errorWords=[]; document.getElementById('series-completion').classList.add('hidden'); document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent=totalWords; document.getElementById('progress-bar').style.width='0%'; showNextWord(); }
+function continueNextSeries(){
+  resumeShuffledWords = null;
+  resumeWordIndex = 0; currentSeriesWords=0; isGameActive=true; isRetryMode=false; errorWords=[]; document.getElementById('series-completion').classList.add('hidden'); document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent=totalWords; document.getElementById('progress-bar').style.width='0%'; showNextWord(); }
 
 function showFeedback(isCorrect, pts){
   const fb=document.getElementById('feedback-message'); const icon=document.getElementById('feedback-icon'); const text=document.getElementById('feedback-text'); const ptsText=document.getElementById('feedback-points'); const content=document.getElementById('feedback-content');
@@ -838,16 +855,26 @@ function showFeedback(isCorrect, pts){
 }
 
 function retryErrors(){
-  if (errorWords.length===0) return;
-  isRetryMode=true; isGameActive=true;
-  shuffledWords=shuffleArray([...errorWords]); errorWords=[];
-  currentWordIndex=0; currentSeriesWords=0;
+  if (errorWords.length === 0) return;
+  // Guardam l'estat de la ronda per reprendre després del repàs
+  if (!isRetryMode){
+    resumeShuffledWords = shuffledWords;
+    resumeWordIndex = currentWordIndex;
+  }
+
+  isRetryMode = true;
+  isGameActive = true;
+  shuffledWords = shuffleArray([...errorWords]);
+  errorWords = [];
+  currentWordIndex = 0;
+  currentSeriesWords = 0;
   document.getElementById('series-completion').classList.add('hidden');
   document.getElementById('words-completed').textContent='0';
   document.getElementById('progress-bar').style.width='0%';
   document.getElementById('mode-indicator').textContent='🔁 Repassant errades';
   showNextWord();
 }
+
 
 function setupGrafiaButtons(){
   document.querySelectorAll('.grafia-button').forEach(btn=>{
@@ -908,7 +935,8 @@ function scheduleNextWord(){
 
 // ====== FINAL DE RONDA (igual U3) ======
 function showRoundCompletionPopup(){
-  isGameActive = false;
+  if (isRetryMode) return;
+isGameActive = false;
   const total = wordsData.length;
   const text = `Has encertat ${correctCount}/${total}. Si creus que és suficient ho pots deixar aquí, però si vols tornem a començar`;
   const t = document.getElementById('round-result-text');
@@ -917,6 +945,8 @@ function showRoundCompletionPopup(){
   if (popup) popup.classList.remove('hidden');
 }
 function restartRound(){
+  resumeShuffledWords = null;
+  resumeWordIndex = 0;
   shuffledWords = shuffleArray([...wordsData]);
   currentWordIndex = 0;
   currentSeriesWords = 0;
@@ -1532,6 +1562,8 @@ let totalWords = 0;
 let blocTotal = 0;
 let errorWords = []; // paraules errades de la sèrie actual
 let isRetryMode = false;
+let resumeShuffledWords = null;
+let resumeWordIndex = 0;
 let roundCompleted = false;
 let wordsSinceLastTip = 0;
 let currentTipIndex = 0;
@@ -1631,11 +1663,24 @@ function showBlocButtons(){
 function startTimer(){ updateTimerDisplay(); timerInterval=setInterval(()=>{ if(!isGameActive){clearInterval(timerInterval);return;} timeRemaining--; updateTimerDisplay(); if(timeRemaining<=0){ endCompetition(); } },1000); }
 function updateTimerDisplay(){ const m=Math.floor(timeRemaining/60), s=timeRemaining%60; document.getElementById('timer').textContent=`${m}:${s.toString().padStart(2,'0')}`; }
 function endCompetition(){ isGameActive=false; clearInterval(timerInterval); const total=correctCount+errorCount, acc= total>0? Math.round((correctCount/total)*100):0; document.getElementById('comp-points').textContent=points; document.getElementById('comp-correct').textContent=correctCount; document.getElementById('comp-streak').textContent=bestStreak; document.getElementById('comp-accuracy').textContent=acc; document.getElementById('competition-end').classList.remove('hidden'); }
-function resetGameState(){ points=0; correctCount=0; errorCount=0; streak=0; bestStreak=0; currentWordIndex=0; currentSeriesWords=0; errorWords=[]; isRetryMode=false; totalWords=0; document.getElementById('points').textContent='0'; document.getElementById('correct-count').textContent='0'; document.getElementById('streak').textContent='0'; document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent='0'; document.getElementById('bloc-total').textContent=blocTotal; document.getElementById('progress-bar').style.width='0%'; }
+function resetGameState(){
+  resumeShuffledWords = null;
+  resumeWordIndex = 0; points=0; correctCount=0; errorCount=0; streak=0; bestStreak=0; currentWordIndex=0; currentSeriesWords=0; errorWords=[]; isRetryMode=false; totalWords=0; document.getElementById('points').textContent='0'; document.getElementById('correct-count').textContent='0'; document.getElementById('streak').textContent='0'; document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent='0'; document.getElementById('bloc-total').textContent=blocTotal; document.getElementById('progress-bar').style.width='0%'; }
 
 function showNextWord(){
   if (currentMode==='practice' && currentSeriesWords>=wordsPerSeries){ showSeriesCompletion(); return; }
   if (currentWordIndex >= shuffledWords.length){
+    // Si estam repassant errades, NO és el final del bloc: tornam a la ronda normal
+    if (isRetryMode){
+      isRetryMode = false;
+      if (resumeShuffledWords) shuffledWords = resumeShuffledWords;
+      if (typeof resumeWordIndex === 'number') currentWordIndex = resumeWordIndex;
+      resumeShuffledWords = null;
+      resumeWordIndex = 0;
+      document.getElementById('mode-indicator').textContent='📚 Mode Pràctica';
+      showSeriesCompletion();
+      return;
+    }
     if (roundCompleted) return;
     roundCompleted = true;
     showRoundCompletionPopup();
@@ -1698,7 +1743,9 @@ function showSeriesCompletion(){
   }
   document.getElementById('series-completion').classList.remove('hidden');
 }
-function continueNextSeries(){ currentSeriesWords=0; isGameActive=true; isRetryMode=false; errorWords=[]; document.getElementById('series-completion').classList.add('hidden'); document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent=totalWords; document.getElementById('progress-bar').style.width='0%'; showNextWord(); }
+function continueNextSeries(){
+  resumeShuffledWords = null;
+  resumeWordIndex = 0; currentSeriesWords=0; isGameActive=true; isRetryMode=false; errorWords=[]; document.getElementById('series-completion').classList.add('hidden'); document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent=totalWords; document.getElementById('progress-bar').style.width='0%'; showNextWord(); }
 function showFeedback(isCorrect, pts){
   const fb=document.getElementById('feedback-message'); const icon=document.getElementById('feedback-icon'); const text=document.getElementById('feedback-text'); const ptsText=document.getElementById('feedback-points'); const content=document.getElementById('feedback-content');
   if(isCorrect){ icon.textContent='✓'; text.textContent='Correcte!'; text.style.color='#10b981'; content.style.borderColor='#10b981'; ptsText.textContent='+'+pts+' punts'; ptsText.style.color='#8b5cf6'; if(streak>=5) text.textContent='🔥 Increïble!'; if(streak>=10) text.textContent='⚡ Imparable!'; }
@@ -1708,6 +1755,12 @@ function showFeedback(isCorrect, pts){
 
 function retryErrors(){
   if (errorWords.length === 0) return;
+  // Guardam l'estat de la ronda per reprendre després del repàs
+  if (!isRetryMode){
+    resumeShuffledWords = shuffledWords;
+    resumeWordIndex = currentWordIndex;
+  }
+
   isRetryMode = true;
   isGameActive = true;
   shuffledWords = shuffleArray([...errorWords]);
@@ -1720,6 +1773,7 @@ function retryErrors(){
   document.getElementById('mode-indicator').textContent='🔁 Repassant errades';
   showNextWord();
 }
+
 
 function setupGrafiaButtons(){
   document.querySelectorAll('.grafia-button').forEach(btn=>{
@@ -1780,7 +1834,8 @@ function scheduleNextWord(){
 
 // ====== FINAL DE RONDA (igual U3) ======
 function showRoundCompletionPopup(){
-  isGameActive = false;
+  if (isRetryMode) return;
+isGameActive = false;
   const total = wordsData.length;
   const text = `Has encertat ${correctCount}/${total}. Si creus que és suficient ho pots deixar aquí, però si vols tornem a començar`;
   const t = document.getElementById('round-result-text');
@@ -1789,6 +1844,8 @@ function showRoundCompletionPopup(){
   if (popup) popup.classList.remove('hidden');
 }
 function restartRound(){
+  resumeShuffledWords = null;
+  resumeWordIndex = 0;
   shuffledWords = shuffleArray([...wordsData]);
   currentWordIndex = 0;
   currentSeriesWords = 0;
@@ -1897,7 +1954,8 @@ window.addEventListener('keydown', ev=>{
   <title>Ortografia Unitat 3 – ESPA 2.2 Llengua catalana – CEPA Llevant</title>
   <script src="https://cdn.tailwindcss.com">
 function showRoundCompletionPopup(){
-  isGameActive = false;
+  if (isRetryMode) return;
+isGameActive = false;
   const total = wordsData.length;
   const text = `Has encertat ${correctCount}/${total}. Si creus que és suficient ho pots deixar aquí, però si vols tornem a començar`;
   document.getElementById('round-result-text').textContent = text;
@@ -1905,6 +1963,8 @@ function showRoundCompletionPopup(){
 }
 
 function restartRound(){
+  resumeShuffledWords = null;
+  resumeWordIndex = 0;
   shuffledWords = shuffleArray([...wordsData]);
   currentWordIndex = 0;
   currentSeriesWords = 0;
@@ -2588,6 +2648,8 @@ let roundCompleted = false;
 let blocTotal = 0;
 let errorWords = [];
 let isRetryMode = false;
+let resumeShuffledWords = null;
+let resumeWordIndex = 0;
 let wordsSinceLastTip = 0;
 let currentTipIndex = 0;
 let tipsArray = [];
@@ -2689,11 +2751,29 @@ function showBlocButtons(){
 function startTimer(){ updateTimerDisplay(); timerInterval=setInterval(()=>{ if(!isGameActive){clearInterval(timerInterval);return;} timeRemaining--; updateTimerDisplay(); if(timeRemaining<=0){ endCompetition(); } },1000); }
 function updateTimerDisplay(){ const m=Math.floor(timeRemaining/60), s=timeRemaining%60; document.getElementById('timer').textContent=`${m}:${s.toString().padStart(2,'0')}`; }
 function endCompetition(){ isGameActive=false; clearInterval(timerInterval); const total=correctCount+errorCount, acc= total>0? Math.round((correctCount/total)*100):0; document.getElementById('comp-points').textContent=points; document.getElementById('comp-correct').textContent=correctCount; document.getElementById('comp-streak').textContent=bestStreak; document.getElementById('comp-accuracy').textContent=acc; document.getElementById('competition-end').classList.remove('hidden'); }
-function resetGameState(){ points=0; correctCount=0; errorCount=0; streak=0; bestStreak=0; currentWordIndex=0; currentSeriesWords=0; totalWords=0; errorWords=[]; isRetryMode=false; wordsSinceLastTip=0; currentTipIndex=0; nextTipThreshold = Math.floor(Math.random() * 2) + 5; document.getElementById('points').textContent='0'; document.getElementById('correct-count').textContent='0'; document.getElementById('streak').textContent='0'; document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent='0'; document.getElementById('bloc-total').textContent=blocTotal; document.getElementById('progress-bar').style.width='0%'; }
+function resetGameState(){
+  resumeShuffledWords = null;
+  resumeWordIndex = 0; points=0; correctCount=0; errorCount=0; streak=0; bestStreak=0; currentWordIndex=0; currentSeriesWords=0; totalWords=0; errorWords=[]; isRetryMode=false; wordsSinceLastTip=0; currentTipIndex=0; nextTipThreshold = Math.floor(Math.random() * 2) + 5; document.getElementById('points').textContent='0'; document.getElementById('correct-count').textContent='0'; document.getElementById('streak').textContent='0'; document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent='0'; document.getElementById('bloc-total').textContent=blocTotal; document.getElementById('progress-bar').style.width='0%'; }
 
 function showNextWord(){
   if (currentMode==='practice' && currentSeriesWords>=wordsPerSeries){ showSeriesCompletion(); return; }
-  if (currentWordIndex >= shuffledWords.length){ roundCompleted = true; showRoundCompletionPopup(); return; }
+  if (currentWordIndex >= shuffledWords.length){
+    // Si estam repassant errades, NO és el final del bloc: tornam a la ronda normal
+    if (isRetryMode){
+      isRetryMode = false;
+      if (resumeShuffledWords) shuffledWords = resumeShuffledWords;
+      if (typeof resumeWordIndex === 'number') currentWordIndex = resumeWordIndex;
+      resumeShuffledWords = null;
+      resumeWordIndex = 0;
+      document.getElementById('mode-indicator').textContent='📚 Mode Pràctica';
+      showSeriesCompletion();
+      return;
+    }
+    if (roundCompleted) return;
+    roundCompleted = true;
+    showRoundCompletionPopup();
+    return;
+  }
   currentWord=shuffledWords[currentWordIndex];
   const wordDisplay=document.getElementById('current-word');
   let displayWord=currentWord.word;
@@ -2763,7 +2843,9 @@ function showSeriesCompletion(){
   }
   document.getElementById('series-completion').classList.remove('hidden');
 }
-function continueNextSeries(){ currentSeriesWords=0; isGameActive=true; isRetryMode=false; errorWords=[]; document.getElementById('series-completion').classList.add('hidden'); document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent=totalWords; document.getElementById('progress-bar').style.width='0%'; showNextWord(); }
+function continueNextSeries(){
+  resumeShuffledWords = null;
+  resumeWordIndex = 0; currentSeriesWords=0; isGameActive=true; isRetryMode=false; errorWords=[]; document.getElementById('series-completion').classList.add('hidden'); document.getElementById('words-completed').textContent='0'; document.getElementById('total-words').textContent=totalWords; document.getElementById('progress-bar').style.width='0%'; showNextWord(); }
 function showFeedback(isCorrect, pts){
   const fb=document.getElementById('feedback-message'); const icon=document.getElementById('feedback-icon'); const text=document.getElementById('feedback-text'); const ptsText=document.getElementById('feedback-points'); const content=document.getElementById('feedback-content');
   if(isCorrect){ 
@@ -2776,6 +2858,12 @@ function showFeedback(isCorrect, pts){
 
 function retryErrors(){
   if (errorWords.length === 0) return;
+  // Guardam l'estat de la ronda per reprendre després del repàs
+  if (!isRetryMode){
+    resumeShuffledWords = shuffledWords;
+    resumeWordIndex = currentWordIndex;
+  }
+
   isRetryMode = true;
   isGameActive = true;
   shuffledWords = shuffleArray([...errorWords]);
@@ -2788,6 +2876,7 @@ function retryErrors(){
   document.getElementById('mode-indicator').textContent='🔁 Repassant errades';
   showNextWord();
 }
+
 
 function setupGrafiaButtons(){
   document.querySelectorAll('.grafia-button').forEach(btn=>{
